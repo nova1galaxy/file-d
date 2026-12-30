@@ -173,11 +173,11 @@ fn draw_storage_donut(
     let selected_frac = (selected_gb / cap).clamp(0.0, used_frac as f64) as f32;
     let target_frac = (target_gb / cap).clamp(0.0, 1.0) as f32;
 
-    let desired = egui::vec2(150.0, 150.0);
+    let desired = egui::vec2(size, size);
     let (rect, _resp) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let center = rect.center();
-    let radius = 56.0_f32;
-    let thickness = 18.0_f32;
+    let radius = size * 0.41;
+    let thickness = (size * 0.13).clamp(12.0, 26.0);
     let painter = ui.painter();
 
     let start_angle = -std::f32::consts::FRAC_PI_2;
