@@ -166,6 +166,7 @@ fn draw_storage_donut(
     used_gb: f64,
     target_gb: f64,
     selected_gb: f64,
+    size: f32,
 ) {
     let cap = disk_capacity_gb.max(used_gb).max(0.01);
     let used_frac = (used_gb / cap).clamp(0.0, 1.0) as f32;
@@ -239,6 +240,12 @@ fn draw_storage_donut(
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeleteConfirmMode {
+    Permanent,
+    Trash,
+}
+
 pub struct DiskCleanerApp {
     available_roots: Vec<PathBuf>,
     selected_path: String,
@@ -270,6 +277,9 @@ pub struct DiskCleanerApp {
     audit_error: Option<String>,
     icons: Option<AppIcons>,
     dark_mode: bool,
+    show_delete_modal: bool,
+    right_panel_width: f32,
+    delete_confirm_mode: Option<DeleteConfirmMode>,
 }
 
 impl Default for DiskCleanerApp {
@@ -315,6 +325,9 @@ impl Default for DiskCleanerApp {
             audit_error: None,
             icons: None,
             dark_mode: true,
+            show_delete_modal: false,
+            right_panel_width: 360.0,
+            delete_confirm_mode: None,
         }
     }
 }
@@ -749,9 +762,10 @@ impl DiskCleanerApp {
             let anim_current_gb = self.anim_current_gb;
             let summary_text = audit.summary.clone();
             let max_potential_gb = audit.max_potential_gb;
+            let mut open_delete_modal = false;
 
-            let render_summary_panel = |ui: &mut egui::Ui, vertical: bool| {
-                let draw_text_and_btn = |ui: &mut egui::Ui| {
+            let mut render_summary_panel = |ui: &mut egui::Ui, vertical: bool, donut_size: f32| {
+                let mut draw_text_and_btn = |ui: &mut egui::Ui| {
                     ui.label(egui::RichText::new(&summary_text).strong().size(14.5));
                     ui.add_space(6.0);
                     let status_color = if selected_gb >= audit_target_gb {
@@ -769,25 +783,27 @@ impl DiskCleanerApp {
                         "Gain potentiel maximum possible : {max_potential_gb:.2} Go"
                     ));
                     ui.add_space(8.0);
-                    let _ = icon_button(
+                    if icon_button(
                         ui,
                         &trash_tex,
-                        "Supprimer la sélection (bientôt disponible)",
-                        22.0,
+                        "Supprimer la sélection",
+                        32.0,
                         Some(egui::Color32::from_rgb(231, 76, 60)),
                         selected_gb > 0.0,
-                    );
+                    ).clicked() {
+                        open_delete_modal = true;
+                    }
                 };
 
                 if vertical {
                     ui.vertical_centered(|ui| {
-                        draw_storage_donut(ui, disk_cap_gb, total_gb, audit_target_gb, anim_current_gb);
+                        draw_storage_donut(ui, disk_cap_gb, total_gb, audit_target_gb, anim_current_gb, donut_size);
                         ui.add_space(10.0);
                         draw_text_and_btn(ui);
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        draw_storage_donut(ui, disk_cap_gb, total_gb, audit_target_gb, anim_current_gb);
+                        draw_storage_donut(ui, disk_cap_gb, total_gb, audit_target_gb, anim_current_gb, donut_size);
                         ui.add_space(12.0);
                         ui.vertical(|ui| draw_text_and_btn(ui));
                     });
@@ -857,10 +873,15 @@ impl DiskCleanerApp {
 
             ui.separator();
             let avail_w = ui.available_width();
-            let avail_h = ui.available_height();
             if avail_w >= 1050.0 {
-                let right_w = 360.0_f32;
-                let left_w = (avail_w - right_w - 24.0).max(400.0);
+                let avail_h = ui.available_height();
+                let sep_w = 8.0_f32;
+                let max_right = (avail_w * 0.65).max(320.0);
+                self.right_panel_width = self.right_panel_width.clamp(240.0, max_right);
+                let right_w = self.right_panel_width;
+                let left_w = (avail_w - right_w - sep_w - 8.0).max(300.0);
+                let donut_size = (right_w * 0.52).clamp(110.0, 220.0);
+
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(
                         egui::vec2(left_w, avail_h),
@@ -870,22 +891,173 @@ impl DiskCleanerApp {
                             render_items_list(ui, audit);
                         },
                     );
-                    ui.separator();
+
+                    // Barre de séparation déplaçable horizontalement
+                    let (sep_rect, sep_resp) = ui.allocate_exact_size(
+                        egui::vec2(sep_w, avail_h),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if sep_resp.hovered() || sep_resp.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if sep_resp.dragged() {
+                        self.right_panel_width = (self.right_panel_width - sep_resp.drag_delta().x)
+                            .clamp(240.0, max_right);
+                    }
+                    let line_color = if sep_resp.hovered() || sep_resp.dragged() {
+                        egui::Color32::from_rgb(59, 130, 246)
+                    } else {
+                        ui.visuals().widgets.noninteractive.bg_stroke.color
+                    };
+                    ui.painter().line_segment(
+                        [egui::pos2(sep_rect.center().x, sep_rect.top()), egui::pos2(sep_rect.center().x, sep_rect.bottom())],
+                        egui::Stroke::new(if sep_resp.hovered() || sep_resp.dragged() { 2.5 } else { 1.0 }, line_color),
+                    );
+
                     ui.allocate_ui_with_layout(
                         egui::vec2(right_w, avail_h),
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
                             ui.set_max_width(right_w);
                             ui.add_space(12.0);
-                            render_summary_panel(ui, true);
+                            render_summary_panel(ui, true, donut_size);
                         },
                     );
                 });
             } else {
-                render_summary_panel(ui, false);
+                render_summary_panel(ui, false, 140.0);
                 ui.separator();
                 render_items_list(ui, audit);
             }
+
+            if open_delete_modal {
+                self.show_delete_modal = true;
+                self.delete_confirm_mode = None;
+            }
+
+        // Fenêtre séparée de choix de suppression et de confirmation finale
+        if self.show_delete_modal {
+            let mut close_modal = false;
+            let selected_items: Vec<(String, f64)> = audit
+                .items
+                .iter()
+                .filter(|i| i.selected)
+                .map(|i| (i.path.clone(), i.size_gb))
+                .collect();
+            let total_sel_gb: f64 = selected_items.iter().map(|(_, s)| *s).sum();
+
+            egui::Window::new("Supprimer la sélection")
+                .collapsible(false)
+                .resizable(true)
+                .default_width(520.0)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    match self.delete_confirm_mode {
+                        None => {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} élément(s) sélectionné(s) — Taille totale : {total_sel_gb:.2} Go",
+                                    selected_items.len()
+                                ))
+                                .strong(),
+                            );
+                            ui.add_space(6.0);
+                            egui::ScrollArea::vertical()
+                                .max_height(180.0)
+                                .show(ui, |ui| {
+                                    for (path, size_gb) in &selected_items {
+                                        ui.label(format!("• {size_gb:.2} Go — {path}"));
+                                    }
+                                });
+                            ui.add_space(10.0);
+                            ui.label(
+                                egui::RichText::new(
+                                    "Comment voulez-vous supprimer les fichiers sélectionnés ?"
+                                )
+                                .strong(),
+                            );
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                let perm_btn = egui::Button::new(
+                                    egui::RichText::new("Supprimer définitivement")
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(200, 45, 45));
+                                if ui.add(perm_btn).clicked() {
+                                    self.delete_confirm_mode = Some(DeleteConfirmMode::Permanent);
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.button("Déplacer vers la corbeille").clicked() {
+                                        self.delete_confirm_mode = Some(DeleteConfirmMode::Trash);
+                                    }
+                                    if ui.button("Annuler").clicked() {
+                                        close_modal = true;
+                                    }
+                                });
+                            });
+                        }
+                        Some(DeleteConfirmMode::Permanent) => {
+                            ui.label(
+                                egui::RichText::new("Dernière confirmation — Suppression définitive")
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(231, 76, 60)),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(format!(
+                                "Vous êtes sur le point de supprimer définitivement {} élément(s) ({total_sel_gb:.2} Go). Cette action est IRRÉVERSIBLE : les fichiers ne passeront pas par la corbeille et ne pourront pas être récupérés simplement.",
+                                selected_items.len()
+                            ));
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("Refuser").clicked() {
+                                    close_modal = true;
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let confirm_btn = egui::Button::new(
+                                        egui::RichText::new("Confirmer (simulation)")
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(egui::Color32::from_rgb(200, 45, 45));
+                                    if ui.add(confirm_btn).clicked() {
+                                        // Suppression effective pas encore branchée
+                                        close_modal = true;
+                                    }
+                                });
+                            });
+                        }
+                        Some(DeleteConfirmMode::Trash) => {
+                            ui.label(
+                                egui::RichText::new("Dernière confirmation — Déplacement vers la corbeille")
+                                    .strong(),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(format!(
+                                "Les {} élément(s) sélectionné(s) ({total_sel_gb:.2} Go) seront déplacés dans la corbeille Windows.
+Par défaut, Windows conserve les fichiers dans la corbeille jusqu'à ce qu'elle soit vidée manuellement ou pleine. Si l'Assistant Stockage (Storage Sense) est activé, ils sont supprimés automatiquement au bout de 30 jours (ou selon votre réglage).",
+                                selected_items.len()
+                            ));
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("Refuser").clicked() {
+                                    close_modal = true;
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.button("Confirmer (simulation)").clicked() {
+                                        // Suppression effective pas encore branchée
+                                        close_modal = true;
+                                    }
+                                });
+                            });
+                        }
+                    }
+                });
+
+            if close_modal {
+                self.show_delete_modal = false;
+                self.delete_confirm_mode = None;
+            }
+        }
+
         }
     }
 
