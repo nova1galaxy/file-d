@@ -948,7 +948,7 @@ impl DiskCleanerApp {
                 render_items_list(&mut left_ui, audit);
 
                 // Barre de séparation déplaçable horizontalement
-                let sep_resp = ui.interact(sep_rect, ui.id().with("audit_split_sep"), egui::Sense::drag());
+                let sep_resp = ui.interact(sep_rect, ui.scope_id().with("audit_split_sep"), egui::Sense::drag());
                 if sep_resp.hovered() || sep_resp.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
