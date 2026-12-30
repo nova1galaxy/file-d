@@ -1,20 +1,23 @@
-use std::path::PathBuf;
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
+use crate::aggregator::{build_compact_summary, is_known_cache_path};
+use crate::drives::{format_bytes, list_available_roots};
+use crate::models::{CompactScanSummary, ScanResult};
+use crate::scanner::{scan_directory, ScanProgress};
 use eframe::egui;
-use crate::drives::{list_available_roots, format_bytes};
-use crate::scanner::scan_directory;
-use crate::aggregator::is_known_cache_path;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::thread;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveTab {
+pub enum ActiveTab {
     Folders,
     Extensions,
     LargeFiles,
     AiAudit,
 }
 
-#[derive(Default)]
-struct DiskCleanerApp {
+pub struct DiskCleanerApp {
     available_roots: Vec<PathBuf>,
     selected_path: String,
     scan_result: Option<ScanResult>,
@@ -23,225 +26,274 @@ struct DiskCleanerApp {
     scanning: bool,
     cancel_flag: Arc<AtomicBool>,
     progress: Arc<ScanProgress>,
-    rx: Option<mpsc::Receiver<ScanResult>>,
+    rx: Option<Receiver<ScanResult>>,
+    status_message: String,
 }
 
-impl eframe::App for DiskClean端 {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 1. Initialisation des racines disponibles
-        if self.available_roots.is_empty() {
-            self.available_roots = list_available_roots();
-            if let Some(root) = self.available_roots.first() {
-                self.selected_path = root.to_string_lossy().to_string();
-            }
-        }
-
-        // 2. Vérification des résultats de scan
-        if let Some(rx) = &mut self.rx {
-            if let Ok(result) = rx.try_recv() {
-                self.scan_result = Some(result);
-                self.summary = Some(build_compact_summary(&result, 30, 30, 15));
-                self.scanning = false;
-            }
-        }
-
-        // 3. UI principal
-        egui::TopBottomPanel::new("main_toolbar", egui::Align::LEFT).show(ctx, |ui| {
-            // Sélecteur de racine
-            if !self.available_roots.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label("Racine : ");
-                    egui::ComboBox::new("root_selector", "")
-                        .selected_text(&self.selected_path)
-                        .show_ui(ui, |ui| {
-                            for root in &self.available_roots {
-                                let root_str = root.to_string_lossy();
-                                if ui.selectable_value(&mut self.selected_path, root_str.clone(), root_str.as_ref()) {
-                                    self.selected_path = root_str;
-                                }
-                            }
-                        });
-                });
-            }
-
-            // Champ personnalisé
-            ui.horizontal(|ui| {
-                ui.label("Dossier personnalisé : ");
-                egui::TextEdit::singleline(&mut self.selected_path).desired_width(300.0).ui(ui);
-            });
-
-            // Boutons d'action
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !self.scanning {
-                    if ui.button("Scanner").clicked() {
-                        let selected = PathBuf::from(&self.selected_path);
-                        let (tx, rx) = mpsc::channel();
-                        self.rx = Some(rx);
-                        self.cancel_flag = Arc::new(AtomicBool::new(false));
-                        self.progress = Arc::new(ScanProgress::default());
-                        self.scanning = true;
-
-                        let cancel_flag = self.cancel_flag.clone();
-                        let progress = self.progress.clone();
-                        let tx_clone = tx.clone();
-
-                        std::thread::spawn(move || {
-                            let result = scan_directory(&selected, &cancel_flag, &progress);
-                            tx_clone.send(result).ok();
-                        });
-                    }
-                } else {
-                    if ui.button("Annuler").clicked() {
-                        self.cancel_flag.store(true, Ordering::Relaxed);
-                    }
-                }
-            });
-        });
-
-        // 4. Barre de progression
-        if self.scanning {
-            let progress = self.progress.load();
-            egui::TopBottomPanel::new("progress_bar", egui::Align::LEFT).show(ctx, |ui| {
-                ui.allocate_space(egui::Vec2::new(ui.available_width(), 30.0));
-                ui.horizontal(|ui| {
-                    ui.label(format!("Scanning: {} fichiers | {}", progress.files_scanned, format_bytes(progress.total_size)));
-                    let progress_bar = egui::ProgressBar::new(progress.files_scanned as f32 / 1000.0);
-                    ui.add(progress_bar);
-                });
-            });
-        }
-
-        // 5. Onglets
-        egui::TopBottomPanel::new("tabs", egui::Align::LEFT).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let tab_names = [
-                    "Dossiers",
-                    "Extensions",
-                    "Gros fichiers",
-                    "Audit IA",
-                ];
-                let tab_buttons: Vec<_> = tab_names.iter().map(|&name| {
-                    egui::Button::new(name).frame(egui::Frame::none()).min_size(egui::Vec2::new(80.0, 20.0))
-                }).collect();
-
-                for (i, btn) in tab_buttons.into_iter().enumerate() {
-                    if ui.add(btn).clicked() {
-                        self.active_tab = match i {
-                            0 => ActiveTab::Folders,
-                            1 => ActiveTab::Extensions,
-                            2 => ActiveTab::LargeFiles,
-                            3 => ActiveTab::AiAudit,
-                            _ => self.active_tab,
-                        };
-                    }
-                }
-            });
-        });
-
-        // 6. Contenu des onglets
-        egui::CentralPanel::default().show(ctx, |ui| {
-            match self.active_tab {
-                ActiveTab::Folders => {
-                    if let Some(summary) = &self.summary {
-                        ui.label("Dossiers : ");
-                        for dir in &summary.top_dirs {
-                            let is_cache = is_known_cache_path(&dir.path);
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{} ({})", dir.name, format_bytes(dir.size)));
-                                if is_cache {
-                                    ui.label("[CACHE]");
-                                }
-                                ui.add(egui::ProgressBar::new(dir.size as f32 / summary.total_size as f32));
-                            });
-                        }
-                    }
-                },
-                ActiveTab::Extensions => {
-                    if let Some(summary) = &self.summary {
-                        ui.label("Extensions : ");
-                        for (ext, files) in &summary.by_extension {
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{} ({} fichiers) - {}", ext, files.len(), format_bytes(files.iter().map(|f| f.size).sum()))));
-                                ui.add(egui::ProgressBar::new(files.iter().map(|f| f.size).sum() as f32 / summary.total_size as f32));
-                            });
-                        }
-                    }
-                },
-                ActiveTab::LargeFiles => {
-                    if let Some(summary) = &self.summary {
-                        ui.label("Gros fichiers : ");
-                        for file in &summary.top_files {
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{} ({}) - {}", file.path.display(), file.ext, format_bytes(file.size)));
-                                ui.add(egui::ProgressBar::new(file.size as f32 / summary.total_size as f32));
-                            });
-                        }
-                    }
-                },
-                ActiveTab::AiAudit => {
-                    ui.label("Audit IA (connecté à Qwen3:14b) - Fonctionnalité disponible au Jalon 3");
-                    if ui.button("Audit des optimisations").clicked() {
-                        // À implémenter au Jalon 3
-                    }
-                },
-            }
-        });
-    }
-}
-
-// Types utilisés (à définir dans d'autres modules)
-struct ScanResult;
-struct CompactScanSummary {
-    top_dirs: Vec<DirSummary>,
-    by_extension: Vec<(String, Vec<FileSummary>)>,
-    top_files: Vec<FileSummary>,
-    total_size: u64,
-}
-struct DirSummary {
-    name: String,
-    path: PathBuf,
-    size: u64,
-}
-struct FileSummary {
-    path: PathBuf,
-    ext: String,
-    size: u64,
-}
-struct ScanProgress {
-    files_scanned: u64,
-    total_size: u64,
-}
-impl Default for ScanProgress {
+impl Default for DiskCleanerApp {
     fn default() -> Self {
-        ScanProgress {
-            files_scanned: 0,
-            total_size: 0,
+        let available_roots = list_available_roots();
+        let selected_path = available_roots
+            .first()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        Self {
+            available_roots,
+            selected_path,
+            scan_result: None,
+            summary: None,
+            active_tab: ActiveTab::Folders,
+            scanning: false,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(ScanProgress::default()),
+            rx: None,
+            status_message: "Prêt. Choisis un disque ou un dossier puis lance le scan.".to_string(),
         }
     }
 }
-impl ScanProgress {
-    fn load(&self) -> Self {
-        self.clone()
+
+impl DiskCleanerApp {
+    fn start_scan(&mut self) {
+        let root = PathBuf::from(self.selected_path.trim());
+        if self.selected_path.trim().is_empty() || !root.exists() {
+            self.status_message = format!("Chemin introuvable : {}", self.selected_path);
+            return;
+        }
+
+        self.cancel_flag = Arc::new(AtomicBool::new(false));
+        self.progress = Arc::new(ScanProgress::default());
+        let cancel = Arc::clone(&self.cancel_flag);
+        let progress = Arc::clone(&self.progress);
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.scanning = true;
+        self.scan_result = None;
+        self.summary = None;
+        self.status_message = format!("Scan en cours : {}", root.display());
+
+        thread::spawn(move || {
+            let res = scan_directory(&root, &cancel, Some(&progress));
+            let _ = tx.send(res);
+        });
+    }
+
+    fn cancel_scan(&mut self) {
+        if self.scanning {
+            self.cancel_flag.store(true, Ordering::Relaxed);
+            self.status_message = "Annulation du scan en cours...".to_string();
+        }
+    }
+
+    fn poll_scan(&mut self) {
+        if let Some(rx) = &self.rx {
+            if let Ok(res) = rx.try_recv() {
+                self.status_message = if res.cancelled {
+                    format!(
+                        "Scan annulé ({} fichiers, {}).",
+                        res.total_files,
+                        format_bytes(res.total_bytes)
+                    )
+                } else {
+                    format!(
+                        "Scan terminé : {} fichiers, {} ({} erreurs ignorées).",
+                        res.total_files,
+                        format_bytes(res.total_bytes),
+                        res.skipped_errors
+                    )
+                };
+                self.summary = Some(build_compact_summary(&res, 30, 30, 15));
+                self.scan_result = Some(res);
+                self.scanning = false;
+                self.rx = None;
+            }
+        }
+    }
+
+    fn draw_folders_tab(&self, ui: &mut egui::Ui, summary: &CompactScanSummary) {
+        if summary.top_dirs.is_empty() {
+            ui.label("Aucun dossier trouvé.");
+            return;
+        }
+
+        let max_size = summary
+            .top_dirs
+            .first()
+            .map(|d| d.size_bytes.max(1))
+            .unwrap_or(1);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for dir in &summary.top_dirs {
+                let ratio = (dir.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
+                let is_cache = is_known_cache_path(&dir.path);
+
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        if is_cache {
+                            ui.colored_label(egui::Color32::from_rgb(245, 166, 35), "[CACHE]");
+                        }
+                        ui.label(&dir.path);
+                    });
+                    ui.add(
+                        egui::ProgressBar::new(ratio)
+                            .text(format_bytes(dir.size_bytes))
+                            .show_percentage(),
+                    );
+                });
+            }
+        });
+    }
+
+    fn draw_extensions_tab(&self, ui: &mut egui::Ui, summary: &CompactScanSummary) {
+        if summary.by_extension.is_empty() {
+            ui.label("Aucune extension trouvée.");
+            return;
+        }
+
+        let total = summary.total_bytes.max(1);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for ext in &summary.by_extension {
+                let ratio = (ext.size_bytes as f32 / total as f32).clamp(0.0, 1.0);
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(&ext.extension);
+                        ui.label(format!(
+                            "({} fichiers) — {}",
+                            ext.file_count,
+                            format_bytes(ext.size_bytes)
+                        ));
+                    });
+                    ui.add(egui::ProgressBar::new(ratio).show_percentage());
+                });
+            }
+        });
+    }
+
+    fn draw_large_files_tab(&self, ui: &mut egui::Ui, summary: &CompactScanSummary) {
+        if summary.top_files.is_empty() {
+            ui.label("Aucun fichier trouvé.");
+            return;
+        }
+
+        let max_size = summary
+            .top_files
+            .first()
+            .map(|f| f.size_bytes.max(1))
+            .unwrap_or(1);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for file in &summary.top_files {
+                let ratio = (file.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
+                let ext = file.extension.as_deref().unwrap_or("-");
+
+                ui.group(|ui| {
+                    ui.label(&file.path);
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Ext: {ext}"));
+                        ui.separator();
+                        ui.label(format_bytes(file.size_bytes));
+                    });
+                    ui.add(egui::ProgressBar::new(ratio));
+                });
+            }
+        });
+    }
+
+    fn draw_ai_audit_tab(&self, ui: &mut egui::Ui) {
+        ui.heading("Audit IA local (Ollama — qwen3:14b)");
+        ui.add_space(6.0);
+        ui.label("La connexion à Ollama (GET /api/tags, POST /api/chat) et le nettoyage sécurisé (Simulation / Corbeille) seront branchés au Jalon 3.");
+        ui.add_space(10.0);
+        ui.add_enabled(false, egui::Button::new("Audit des optimisations (Jalon 3)"));
     }
 }
-fn build_compact_summary(result: &ScanResult, top_dirs: usize, top_files: usize, max_ext: usize) -> CompactScanSummary {
-    // Implémentation simplifiée
-    CompactScanSummary {
-        top_dirs: vec![DirSummary {
-            name: "Exemple".to_string(),
-            path: PathBuf::from("/chemin/exemple"),
-            size: 1024 * 1024 * 1024,
-        }],
-        by_extension: vec![(".tmp".to_string(), vec![FileSummary {
-            path: PathBuf::from("/tmp/fichier.tmp"),
-            ext: ".tmp".to_string(),
-            size: 1024 * 1024,
-        }])],
-        top_files: vec![FileSummary {
-            path: PathBuf::from("/tmp/grand_fichier.tmp"),
-            ext: ".tmp".to_string(),
-            size: 1024 * 1024 * 1024,
-        }],
-        total_size: 1024 * 1024 * 1024 * 1024,
+
+impl eframe::App for DiskCleanerApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_scan();
+
+        if self.scanning {
+            ctx.request_repaint();
+        }
+
+        egui::TopBottomPanel::top("top_controls").show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label("Racine :");
+                egui::ComboBox::from_id_salt("roots_combo")
+                    .selected_text(&self.selected_path)
+                    .width(120.0)
+                    .show_ui(ui, |ui| {
+                        for root in &self.available_roots {
+                            let text = root.to_string_lossy().into_owned();
+                            ui.selectable_value(&mut self.selected_path, text.clone(), text);
+                        }
+                    });
+
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.selected_path)
+                        .hint_text("Chemin à scanner...")
+                        .desired_width(320.0),
+                );
+
+                if ui
+                    .add_enabled(!self.scanning, egui::Button::new("Scanner"))
+                    .clicked()
+                {
+                    self.start_scan();
+                }
+
+                if ui
+                    .add_enabled(self.scanning, egui::Button::new("Annuler"))
+                    .clicked()
+                {
+                    self.cancel_scan();
+                }
+            });
+
+            ui.add_space(4.0);
+            if self.scanning {
+                let files = self.progress.files_scanned.load(Ordering::Relaxed);
+                let bytes = self.progress.bytes_scanned.load(Ordering::Relaxed);
+                let errs = self.progress.errors.load(Ordering::Relaxed);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!(
+                        "{files} fichiers | {} | {errs} erreurs ignorées",
+                        format_bytes(bytes)
+                    ));
+                });
+            } else {
+                ui.label(&self.status_message);
+            }
+            ui.add_space(4.0);
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.active_tab, ActiveTab::Folders, "Dossiers");
+                ui.selectable_value(&mut self.active_tab, ActiveTab::Extensions, "Extensions");
+                ui.selectable_value(&mut self.active_tab, ActiveTab::LargeFiles, "Gros fichiers");
+                ui.selectable_value(&mut self.active_tab, ActiveTab::AiAudit, "Audit IA");
+            });
+            ui.separator();
+
+            match self.active_tab {
+                ActiveTab::AiAudit => self.draw_ai_audit_tab(ui),
+                _ => match &self.summary {
+                    Some(summary) => match self.active_tab {
+                        ActiveTab::Folders => self.draw_folders_tab(ui, summary),
+                        ActiveTab::Extensions => self.draw_extensions_tab(ui, summary),
+                        ActiveTab::LargeFiles => self.draw_large_files_tab(ui, summary),
+                        ActiveTab::AiAudit => unreachable!(),
+                    },
+                    None => {
+                        ui.label("Aucun résultat pour l'instant. Lance un scan.");
+                    }
+                },
+            }
+        });
     }
 }
