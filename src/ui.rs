@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -15,6 +16,18 @@ pub enum ActiveTab {
     Extensions,
     LargeFiles,
     AiAudit,
+}
+
+fn format_duration(d: Duration) -> String {
+    let secs = d.as_secs_f64();
+    if secs < 60.0 {
+        format!("{secs:.2} s")
+    } else {
+        let total = d.as_secs();
+        let mins = total / 60;
+        let rem = total % 60;
+        format!("{mins}m {rem:02}s")
+    }
 }
 
 pub struct DiskCleanerApp {
@@ -28,6 +41,8 @@ pub struct DiskCleanerApp {
     progress: Arc<ScanProgress>,
     rx: Option<Receiver<ScanResult>>,
     status_message: String,
+    scan_start: Option<Instant>,
+    scan_duration: Option<Duration>,
 }
 
 impl Default for DiskCleanerApp {
@@ -49,6 +64,8 @@ impl Default for DiskCleanerApp {
             progress: Arc::new(ScanProgress::default()),
             rx: None,
             status_message: "Prêt. Choisis un disque ou un dossier puis lance le scan.".to_string(),
+            scan_start: None,
+            scan_duration: None,
         }
     }
 }
@@ -71,6 +88,8 @@ impl DiskCleanerApp {
         self.scanning = true;
         self.scan_result = None;
         self.summary = None;
+        self.scan_start = Some(Instant::now());
+        self.scan_duration = None;
         self.status_message = format!("Scan en cours : {}", root.display());
 
         thread::spawn(move || {
@@ -89,6 +108,7 @@ impl DiskCleanerApp {
     fn poll_scan(&mut self) {
         if let Some(rx) = &self.rx {
             if let Ok(res) = rx.try_recv() {
+                self.scan_duration = self.scan_start.take().map(|t| t.elapsed());
                 self.status_message = if res.cancelled {
                     format!(
                         "Scan annulé ({} fichiers, {}).",
@@ -257,15 +277,28 @@ impl eframe::App for DiskCleanerApp {
                 let files = self.progress.files_scanned.load(Ordering::Relaxed);
                 let bytes = self.progress.bytes_scanned.load(Ordering::Relaxed);
                 let errs = self.progress.errors.load(Ordering::Relaxed);
+                let elapsed = self
+                    .scan_start
+                    .map(|t| format_duration(t.elapsed()))
+                    .unwrap_or_default();
+
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label(format!(
                         "{files} fichiers | {} | {errs} erreurs ignorées",
                         format_bytes(bytes)
                     ));
+                    ui.separator();
+                    ui.label(format!("⏱ {elapsed}"));
                 });
             } else {
-                ui.label(&self.status_message);
+                ui.horizontal(|ui| {
+                    ui.label(&self.status_message);
+                    if let Some(d) = self.scan_duration {
+                        ui.separator();
+                        ui.label(format!("⏱ {}", format_duration(d)));
+                    }
+                });
             }
 
             ui.separator();

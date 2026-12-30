@@ -25,9 +25,6 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE_NAME}"
-!define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP_NAME} maintenant"
-!define MUI_FINISHPAGE_RUN_CHECKED
 
 ; Pages d'installation
 !insertmacro MUI_PAGE_WELCOME
