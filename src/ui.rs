@@ -409,7 +409,7 @@ impl DiskCleanerApp {
             .map(|d| d.size_bytes.max(1))
             .unwrap_or(1);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             for dir in &summary.top_dirs {
                 let ratio = (dir.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
                 let is_cache = is_known_cache_path(&dir.path);
@@ -857,17 +857,29 @@ impl DiskCleanerApp {
 
             ui.separator();
             let avail_w = ui.available_width();
+            let avail_h = ui.available_height();
             if avail_w >= 1050.0 {
-                let left_w = (avail_w * 0.62).max(520.0);
+                let right_w = 360.0_f32;
+                let left_w = (avail_w - right_w - 24.0).max(400.0);
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui(egui::vec2(left_w, ui.available_height()), |ui| {
-                        render_items_list(ui, audit);
-                    });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(left_w, avail_h),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_max_width(left_w);
+                            render_items_list(ui, audit);
+                        },
+                    );
                     ui.separator();
-                    ui.allocate_ui(egui::vec2(ui.available_width(), ui.available_height()), |ui| {
-                        ui.add_space(12.0);
-                        render_summary_panel(ui, true);
-                    });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(right_w, avail_h),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.set_max_width(right_w);
+                            ui.add_space(12.0);
+                            render_summary_panel(ui, true);
+                        },
+                    );
                 });
             } else {
                 render_summary_panel(ui, false);
