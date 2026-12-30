@@ -1078,7 +1078,7 @@ impl DiskCleanerApp {
                                     if ui.add(confirm_btn).clicked() {
                                         let paths: Vec<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
                                         let report = crate::executor::execute_deletion(&paths, crate::executor::DeleteMode::Permanent);
-                                        audit.items.retain(|i| !report.deleted_paths.contains(&i.path));
+                                        audit.items.retain(|i| !report.deleted_paths.contains(&i.path) && std::path::Path::new(&i.path).exists());
                                         self.last_delete_status = Some(format!(
                                             "Suppression définitive : {} supprimé(s), {} erreur(s).",
                                             report.deleted_paths.len(),
@@ -1109,7 +1109,7 @@ Par défaut, Windows conserve les fichiers dans la corbeille jusqu'à ce qu'elle
                                     if ui.button("Confirmer le déplacement").clicked() {
                                         let paths: Vec<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
                                         let report = crate::executor::execute_deletion(&paths, crate::executor::DeleteMode::Trash);
-                                        audit.items.retain(|i| !report.deleted_paths.contains(&i.path));
+                                        audit.items.retain(|i| !report.deleted_paths.contains(&i.path) && std::path::Path::new(&i.path).exists());
                                         self.last_delete_status = Some(format!(
                                             "Corbeille : {} déplacé(s), {} erreur(s).",
                                             report.deleted_paths.len(),

@@ -72,12 +72,27 @@ fn move_to_trash(path_str: &str) -> Result<(), String> {
     const FOF_ALLOWUNDO: u16 = 0x0040;
     const FOF_NOERRORUI: u16 = 0x0400;
 
-    if !Path::new(path_str).exists() {
+    let p = Path::new(path_str);
+    if !p.exists() {
         return Err("Introuvable (déjà supprimé ou déplacé)".to_string());
     }
 
+    // Résout les lecteurs virtuels (ex: subst B: -> C:\B) pour que la corbeille Windows fonctionne
+    let resolved = fs::canonicalize(p)
+        .map(|cp| {
+            let s = cp.to_string_lossy().into_owned();
+            if let Some(stripped) = s.strip_prefix("\\\\?\\UNC\\") {
+                format!("\\\\{stripped}")
+            } else if let Some(stripped) = s.strip_prefix("\\\\?\\") {
+                stripped.to_string()
+            } else {
+                s
+            }
+        })
+        .unwrap_or_else(|_| path_str.replace('/', "\\"));
+
     // SHFileOperationW exige une chaîne UTF-16 terminée par un double \0
-    let mut wide: Vec<u16> = OsStr::new(path_str).encode_wide().collect();
+    let mut wide: Vec<u16> = OsStr::new(&resolved).encode_wide().collect();
     wide.push(0);
     wide.push(0);
 
@@ -86,7 +101,7 @@ fn move_to_trash(path_str: &str) -> Result<(), String> {
         wFunc: FO_DELETE,
         pFrom: wide.as_ptr(),
         pTo: ptr::null(),
-        fFlags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+        fFlags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT,
         fAnyOperationsAborted: 0,
         hNameMappings: ptr::null_mut(),
         lpszProgressTitle: ptr::null(),
