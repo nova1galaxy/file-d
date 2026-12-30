@@ -422,7 +422,13 @@ impl DiskCleanerApp {
             .map(|d| d.size_bytes.max(1))
             .unwrap_or(1);
 
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+        let list_w = ui.available_width();
+                let list_h = ui.available_height();
+                egui::ScrollArea::both()
+                    .max_width(list_w)
+                    .max_height(list_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
             for dir in &summary.top_dirs {
                 let ratio = (dir.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
                 let is_cache = is_known_cache_path(&dir.path);
@@ -874,56 +880,67 @@ impl DiskCleanerApp {
             ui.separator();
             let avail_w = ui.available_width();
             if avail_w >= 1050.0 {
-                let avail_h = ui.available_height();
-                let sep_w = 8.0_f32;
-                let max_right = (avail_w * 0.65).max(320.0);
+                let full_rect = ui.available_rect_before_wrap();
+                let sep_w = 10.0_f32;
+                let max_right = (full_rect.width() * 0.65).max(320.0);
                 self.right_panel_width = self.right_panel_width.clamp(240.0, max_right);
                 let right_w = self.right_panel_width;
-                let left_w = (avail_w - right_w - sep_w - 8.0).max(300.0);
+                let left_w = (full_rect.width() - right_w - sep_w).max(200.0);
                 let donut_size = (right_w * 0.52).clamp(110.0, 220.0);
 
-                ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(left_w, avail_h),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_max_width(left_w);
-                            render_items_list(ui, audit);
-                        },
-                    );
+                // Réserve tout l'espace d'un bloc pour empêcher le contenu de décaler les colonnes
+                ui.allocate_exact_size(full_rect.size(), egui::Sense::hover());
 
-                    // Barre de séparation déplaçable horizontalement
-                    let (sep_rect, sep_resp) = ui.allocate_exact_size(
-                        egui::vec2(sep_w, avail_h),
-                        egui::Sense::click_and_drag(),
-                    );
-                    if sep_resp.hovered() || sep_resp.dragged() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                    }
-                    if sep_resp.dragged() {
-                        self.right_panel_width = (self.right_panel_width - sep_resp.drag_delta().x)
-                            .clamp(240.0, max_right);
-                    }
-                    let line_color = if sep_resp.hovered() || sep_resp.dragged() {
-                        egui::Color32::from_rgb(59, 130, 246)
-                    } else {
-                        ui.visuals().widgets.noninteractive.bg_stroke.color
-                    };
-                    ui.painter().line_segment(
-                        [egui::pos2(sep_rect.center().x, sep_rect.top()), egui::pos2(sep_rect.center().x, sep_rect.bottom())],
-                        egui::Stroke::new(if sep_resp.hovered() || sep_resp.dragged() { 2.5 } else { 1.0 }, line_color),
-                    );
+                let left_rect = egui::Rect::from_min_size(
+                    full_rect.min,
+                    egui::vec2(left_w, full_rect.height()),
+                );
+                let sep_rect = egui::Rect::from_min_size(
+                    egui::pos2(left_rect.max.x, full_rect.min.y),
+                    egui::vec2(sep_w, full_rect.height()),
+                );
+                let right_rect = egui::Rect::from_min_size(
+                    egui::pos2(sep_rect.max.x, full_rect.min.y),
+                    egui::vec2(right_w, full_rect.height()),
+                );
 
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(right_w, avail_h),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.set_max_width(right_w);
-                            ui.add_space(12.0);
-                            render_summary_panel(ui, true, donut_size);
-                        },
-                    );
-                });
+                // Colonne de gauche : strictement bornée + clippée (scroll horizontal/vertical local)
+                let mut left_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(left_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                left_ui.set_clip_rect(left_rect);
+                render_items_list(&mut left_ui, audit);
+
+                // Barre de séparation déplaçable horizontalement
+                let sep_resp = ui.interact(sep_rect, ui.id().with("audit_split_sep"), egui::Sense::drag());
+                if sep_resp.hovered() || sep_resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                }
+                if sep_resp.dragged() {
+                    self.right_panel_width = (self.right_panel_width - sep_resp.drag_delta().x)
+                        .clamp(240.0, max_right);
+                }
+                let line_color = if sep_resp.hovered() || sep_resp.dragged() {
+                    egui::Color32::from_rgb(59, 130, 246)
+                } else {
+                    ui.visuals().widgets.noninteractive.bg_stroke.color
+                };
+                ui.painter().line_segment(
+                    [egui::pos2(sep_rect.center().x, sep_rect.top()), egui::pos2(sep_rect.center().x, sep_rect.bottom())],
+                    egui::Stroke::new(if sep_resp.hovered() || sep_resp.dragged() { 2.5 } else { 1.0 }, line_color),
+                );
+
+                // Colonne de droite : strictement bornée + clippée
+                let mut right_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(right_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                );
+                right_ui.set_clip_rect(right_rect);
+                right_ui.add_space(12.0);
+                render_summary_panel(&mut right_ui, true, donut_size);
             } else {
                 render_summary_panel(ui, false, 140.0);
                 ui.separator();
