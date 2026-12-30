@@ -70,7 +70,6 @@ fn move_to_trash(path_str: &str) -> Result<(), String> {
     const FOF_SILENT: u16 = 0x0004;
     const FOF_NOCONFIRMATION: u16 = 0x0010;
     const FOF_ALLOWUNDO: u16 = 0x0040;
-    const FOF_NOERRORUI: u16 = 0x0400;
 
     let p = Path::new(path_str);
     if !p.exists() {

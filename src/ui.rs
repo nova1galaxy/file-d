@@ -346,13 +346,19 @@ impl DiskCleanerApp {
     }
 
     fn start_scan(&mut self) {
-        self.audit_output = None;
-        self.audit_error = None;
-        self.audit_target_gb = 0.0;
-        self.anim_from_gb = 0.0;
-        self.anim_to_gb = 0.0;
-        self.anim_current_gb = 0.0;
-        self.anim_start = None;
+        self.start_scan_inner(true);
+    }
+
+    fn start_scan_inner(&mut self, reset_audit: bool) {
+        if reset_audit {
+            self.audit_output = None;
+            self.audit_error = None;
+            self.audit_target_gb = 0.0;
+            self.anim_from_gb = 0.0;
+            self.anim_to_gb = 0.0;
+            self.anim_current_gb = 0.0;
+            self.anim_start = None;
+        }
         let root = PathBuf::from(self.selected_path.trim());
         if self.selected_path.trim().is_empty() || !root.exists() {
             self.status_message = format!("Chemin introuvable : {}", self.selected_path);
@@ -995,6 +1001,7 @@ impl DiskCleanerApp {
         // Fenêtre séparée de choix de suppression et de confirmation finale
         if self.show_delete_modal {
             let mut close_modal = false;
+            let mut trigger_rescan = false;
             let selected_items: Vec<(String, f64)> = audit
                 .items
                 .iter()
@@ -1079,6 +1086,9 @@ impl DiskCleanerApp {
                                         let paths: Vec<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
                                         let report = crate::executor::execute_deletion(&paths, crate::executor::DeleteMode::Permanent);
                                         audit.items.retain(|i| !report.deleted_paths.contains(&i.path) && std::path::Path::new(&i.path).exists());
+                                        if !report.deleted_paths.is_empty() {
+                                            trigger_rescan = true;
+                                        }
                                         self.last_delete_status = Some(format!(
                                             "Suppression définitive : {} supprimé(s), {} erreur(s).",
                                             report.deleted_paths.len(),
@@ -1110,6 +1120,9 @@ Par défaut, Windows conserve les fichiers dans la corbeille jusqu'à ce qu'elle
                                         let paths: Vec<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
                                         let report = crate::executor::execute_deletion(&paths, crate::executor::DeleteMode::Trash);
                                         audit.items.retain(|i| !report.deleted_paths.contains(&i.path) && std::path::Path::new(&i.path).exists());
+                                        if !report.deleted_paths.is_empty() {
+                                            trigger_rescan = true;
+                                        }
                                         self.last_delete_status = Some(format!(
                                             "Corbeille : {} déplacé(s), {} erreur(s).",
                                             report.deleted_paths.len(),
@@ -1126,6 +1139,9 @@ Par défaut, Windows conserve les fichiers dans la corbeille jusqu'à ce qu'elle
             if close_modal {
                 self.show_delete_modal = false;
                 self.delete_confirm_mode = None;
+            }
+            if trigger_rescan {
+                self.start_scan_inner(false);
             }
         }
 
