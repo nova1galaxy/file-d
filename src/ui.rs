@@ -211,15 +211,14 @@ impl DiskCleanerApp {
 }
 
 impl eframe::App for DiskCleanerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_scan();
 
         if self.scanning {
-            ctx.request_repaint();
+            ui.ctx().request_repaint();
         }
 
-        egui::TopBottomPanel::top("top_controls").show(ctx, |ui| {
-            ui.add_space(4.0);
+        egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Racine :");
                 egui::ComboBox::from_id_salt("roots_combo")
@@ -268,10 +267,9 @@ impl eframe::App for DiskCleanerApp {
             } else {
                 ui.label(&self.status_message);
             }
-            ui.add_space(4.0);
-        });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.separator();
+
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.active_tab, ActiveTab::Folders, "Dossiers");
                 ui.selectable_value(&mut self.active_tab, ActiveTab::Extensions, "Extensions");
