@@ -1,7 +1,7 @@
 Unicode True
 
 !ifndef APP_NAME
-  !define APP_NAME "AI Disk Cleaner"
+  !define APP_NAME "FileD"
 !endif
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
@@ -24,12 +24,17 @@ RequestExecutionLevel user
 
 !include "MUI2.nsh"
 
+!define MUI_ICON "..\assets\logo.ico"
+!define MUI_UNICON "..\assets\logo.ico"
+
 !define MUI_ABORTWARNING
 
 ; Pages d'installation
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP_NAME}"
 !insertmacro MUI_PAGE_FINISH
 
 ; Pages de désinstallation

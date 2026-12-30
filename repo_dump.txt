@@ -1,0 +1,1258 @@
+=== DUMP DU DÉPÔT : projets ===
+Total fichiers inclus : 14
+Total fichiers ignorés : 2
+Taille source cumulée : 36395 o
+
+----------------------------------------------------------------------
+[     65 o] .cargo/config.toml
+[     49 o] .gitignore
+[    197 o] Cargo.toml
+[   1303 o] scripts/build-windows.sh
+[   2257 o] scripts/installer.nsi
+[   4445 o] src/aggregator.rs
+[   1770 o] src/drives.rs
+[     61 o] src/executor.rs
+[    400 o] src/main.rs
+[   1855 o] src/models.rs
+[     94 o] src/ollama.rs
+[   4071 o] src/safety.rs
+[   8143 o] src/scanner.rs
+[  11685 o] src/ui.rs
+
+--- Fichiers ignorés ---
+  - motif ignoré : Cargo.lock
+  - motif ignoré : dist/Setup-my_windows_app-0.1.0.exe
+
+
+==================== FILE: .cargo/config.toml (65 o) ====================
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+
+
+
+==================== FILE: .gitignore (49 o) ====================
+/target
+dist/
+./condense_repo.sh
+./repo_dump.txt
+
+
+
+==================== FILE: Cargo.toml (197 o) ====================
+[package]
+name = "my_windows_app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.38.1"
+jwalk = "0.9.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+
+
+==================== FILE: scripts/build-windows.sh (1303 o) ====================
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+TARGET="x86_64-pc-windows-gnu"
+
+if ! rustup target list --installed | grep -qx "$TARGET"; then
+  echo "Cible Rust manquante. Lance : rustup target add $TARGET" >&2
+  exit 1
+fi
+for tool in x86_64-w64-mingw32-gcc makensis; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Outil manquant : $tool" >&2
+    exit 1
+  fi
+done
+
+PKG_NAME="$(grep -m1 '^name' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+PKG_VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+
+APP_NAME="${APP_NAME:-$PKG_NAME}"
+APP_VERSION="${APP_VERSION:-$PKG_VERSION}"
+EXE_NAME="${PKG_NAME}.exe"
+BIN_PATH="$ROOT_DIR/target/$TARGET/release/$EXE_NAME"
+OUT_FILE="$ROOT_DIR/dist/Setup-${APP_NAME}-${APP_VERSION}.exe"
+
+mkdir -p "$ROOT_DIR/dist"
+
+echo "==> Compilation Rust ($TARGET)..."
+cargo build --release --target "$TARGET"
+
+echo "==> Vérification de l'exécutable :"
+file "$BIN_PATH"
+
+echo "==> Génération de l'installateur NSIS..."
+makensis \
+  -DAPP_NAME="$APP_NAME" \
+  -DAPP_VERSION="$APP_VERSION" \
+  -DEXE_NAME="$EXE_NAME" \
+  -DBIN_PATH="$BIN_PATH" \
+  -DOUT_FILE="$OUT_FILE" \
+  "$ROOT_DIR/scripts/installer.nsi"
+
+echo "==> Terminé !"
+ls -lh "$BIN_PATH" "$OUT_FILE"
+file "$OUT_FILE"
+
+
+
+==================== FILE: scripts/installer.nsi (2257 o) ====================
+Unicode True
+
+!ifndef APP_NAME
+  !define APP_NAME "AI Disk Cleaner"
+!endif
+!ifndef APP_VERSION
+  !define APP_VERSION "0.1.0"
+!endif
+!ifndef EXE_NAME
+  !define EXE_NAME "my_windows_app.exe"
+!endif
+!ifndef BIN_PATH
+  !define BIN_PATH "target/x86_64-pc-windows-gnu/release/${EXE_NAME}"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "dist/Setup-${APP_NAME}-${APP_VERSION}.exe"
+!endif
+
+Name "${APP_NAME} ${APP_VERSION}"
+OutFile "${OUT_FILE}"
+InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
+InstallDirRegKey HKCU "Software\${APP_NAME}" "InstallDir"
+RequestExecutionLevel user
+
+!include "MUI2.nsh"
+
+!define MUI_ABORTWARNING
+
+; Pages d'installation
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+; Pages de désinstallation
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+; Langue
+!insertmacro MUI_LANGUAGE "French"
+
+Section "Installer"
+  SetOutPath "$INSTDIR"
+  File /oname=${EXE_NAME} "${BIN_PATH}"
+
+  WriteRegStr HKCU "Software\${APP_NAME}" "InstallDir" "$INSTDIR"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; Raccourci menu Démarrer
+  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\Désinstaller.lnk" "$INSTDIR\Uninstall.exe"
+
+  ; Entrée Ajout/Suppression de programmes
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}" "InstallLocation" "$INSTDIR"
+SectionEnd
+
+Section "Uninstall"
+  Delete "$INSTDIR\${EXE_NAME}"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Désinstaller.lnk"
+  RMDir "$SMPROGRAMS\${APP_NAME}"
+
+  DeleteRegKey HKCU "Software\${APP_NAME}"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+SectionEnd
+
+
+
+==================== FILE: src/aggregator.rs (4445 o) ====================
+use crate::models::{CompactScanSummary, DirSummary, ExtensionSummary, FileSummary, ScanResult};
+use std::collections::HashMap;
+
+const KNOWN_CACHE_MARKERS: &[&str] = &[
+    "node_modules",
+    "/target",
+    "\\target",
+    "\\temp",
+    "/temp",
+    "softwaredistribution\\download",
+    "__pycache__",
+    ".gradle",
+    ".cargo\\registry",
+    ".cargo/registry",
+    "pip\\cache",
+    "pip/cache",
+    "uv\\cache",
+    "uv/cache",
+];
+
+pub fn is_known_cache_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    KNOWN_CACHE_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+pub fn build_compact_summary(
+    scan: &ScanResult,
+    top_n_dirs: usize,
+    top_n_files: usize,
+    top_n_ext: usize,
+) -> CompactScanSummary {
+    let mut dirs: Vec<DirSummary> = scan
+        .dir_sizes
+        .iter()
+        .map(|(p, &size)| DirSummary {
+            path: p.to_string_lossy().into_owned(),
+            size_bytes: size,
+        })
+        .collect();
+    dirs.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+
+    let known_caches: Vec<DirSummary> = dirs
+        .iter()
+        .filter(|d| is_known_cache_path(&d.path))
+        .take(top_n_dirs)
+        .cloned()
+        .collect();
+
+    let top_dirs: Vec<DirSummary> = dirs.into_iter().take(top_n_dirs).collect();
+
+    let mut files: Vec<FileSummary> = scan
+        .files
+        .iter()
+        .map(|f| FileSummary {
+            path: f.path.to_string_lossy().into_owned(),
+            size_bytes: f.size_bytes,
+            extension: f.extension.clone(),
+            modified_epoch_secs: f.modified_epoch_secs,
+        })
+        .collect();
+    files.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    let top_files: Vec<FileSummary> = files.into_iter().take(top_n_files).collect();
+
+    let ext_source: HashMap<String, (u64, u64)> = if !scan.extension_stats.is_empty() {
+        scan.extension_stats.clone()
+    } else {
+        let mut ext_map: HashMap<String, (u64, u64)> = HashMap::new();
+        for f in &scan.files {
+            let key = f
+                .extension
+                .clone()
+                .unwrap_or_else(|| "<sans_extension>".to_string());
+            let entry = ext_map.entry(key).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += f.size_bytes;
+        }
+        ext_map
+    };
+
+    let mut by_extension: Vec<ExtensionSummary> = ext_source
+        .into_iter()
+        .map(|(extension, (file_count, size_bytes))| ExtensionSummary {
+            extension,
+            file_count,
+            size_bytes,
+        })
+        .collect();
+    by_extension.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    by_extension.truncate(top_n_ext);
+
+    CompactScanSummary {
+        root: scan.root.to_string_lossy().into_owned(),
+        total_files: scan.total_files,
+        total_bytes: scan.total_bytes,
+        skipped_errors: scan.skipped_errors,
+        top_dirs,
+        top_files,
+        by_extension,
+        known_caches,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::FileEntry;
+    use std::path::PathBuf;
+
+    #[test]
+    fn summarizes_top_items_and_detects_cache() {
+        let mut dir_sizes = HashMap::new();
+        dir_sizes.insert(PathBuf::from("C:\\proj\\node_modules"), 5000);
+        dir_sizes.insert(PathBuf::from("C:\\docs"), 1000);
+
+        let scan = ScanResult {
+            root: PathBuf::from("C:\\"),
+            total_files: 2,
+            total_bytes: 6000,
+            skipped_errors: 0,
+            cancelled: false,
+            files: vec![
+                FileEntry {
+                    path: PathBuf::from("C:\\proj\\node_modules\\big.js"),
+                    size_bytes: 5000,
+                    modified_epoch_secs: Some(1_700_000_000),
+                    extension: Some("js".into()),
+                },
+                FileEntry {
+                    path: PathBuf::from("C:\\docs\\note.txt"),
+                    size_bytes: 1000,
+                    modified_epoch_secs: Some(1_700_000_100),
+                    extension: Some("txt".into()),
+                },
+            ],
+            dir_sizes,
+            extension_stats: HashMap::new(),
+        };
+
+        let summary = build_compact_summary(&scan, 10, 10, 10);
+        assert_eq!(summary.top_files[0].extension.as_deref(), Some("js"));
+        assert_eq!(summary.known_caches.len(), 1);
+        assert!(summary.known_caches[0].path.contains("node_modules"));
+    }
+}
+
+
+
+==================== FILE: src/drives.rs (1770 o) ====================
+use std::path::PathBuf;
+
+pub fn list_available_roots() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        (b'A'..=b'Z')
+            .map(|c| PathBuf::from(format!("{}:\\", c as char)))
+            .filter(|p| p.exists())
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        let mut roots = vec![PathBuf::from("/")];
+        if let Some(home) = std::env::var_os("HOME") {
+            let home_path = PathBuf::from(home);
+            if home_path.exists() && !roots.contains(&home_path) {
+                roots.push(home_path);
+            }
+        }
+        roots
+    }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KO: u64 = 1024;
+    const MO: u64 = KO * 1024;
+    const GO: u64 = MO * 1024;
+    const TO: u64 = GO * 1024;
+
+    let (value, unit) = if bytes >= TO {
+        (bytes as f64 / TO as f64, "To")
+    } else if bytes >= GO {
+        (bytes as f64 / GO as f64, "Go")
+    } else if bytes >= MO {
+        (bytes as f64 / MO as f64, "Mo")
+    } else if bytes >= KO {
+        (bytes as f64 / KO as f64, "Ko")
+    } else {
+        (bytes as f64, "o")
+    };
+
+    format!("{value:.2} {unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_bytes() {
+        assert_eq!(format_bytes(0), "0.00 o");
+        assert_eq!(format_bytes(1023), "1023.00 o");
+        assert_eq!(format_bytes(1024), "1.00 Ko");
+        assert_eq!(format_bytes(1025), "1.00 Ko");
+        assert_eq!(format_bytes(1048576), "1.00 Mo");
+        assert_eq!(format_bytes(1073741824), "1.00 Go");
+        assert_eq!(format_bytes(1099511627776), "1.00 To");
+    }
+
+    #[test]
+    fn test_list_available_roots() {
+        let roots = list_available_roots();
+        assert!(!roots.is_empty(), "At least one root should be available");
+    }
+}
+
+
+
+==================== FILE: src/executor.rs (61 o) ====================
+// Jalon 3 : Exécuteur Dry-run / Corbeille / journalisation
+
+
+
+==================== FILE: src/main.rs (400 o) ====================
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+pub mod aggregator;
+pub mod drives;
+pub mod executor;
+pub mod models;
+pub mod ollama;
+pub mod safety;
+pub mod scanner;
+pub mod ui;
+
+fn main() -> eframe::Result {
+    eframe::run_native(
+        "AI Disk Cleaner",
+        eframe::NativeOptions::default(),
+        Box::new(|_cc| Ok(Box::new(ui::DiskCleanerApp::default()))),
+    )
+}
+
+
+
+==================== FILE: src/models.rs (1855 o) ====================
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    pub modified_epoch_secs: Option<u64>,
+    pub extension: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScanResult {
+    pub root: PathBuf,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub skipped_errors: u64,
+    pub cancelled: bool,
+    pub files: Vec<FileEntry>,
+    pub dir_sizes: HashMap<PathBuf, u64>,
+    #[serde(default)]
+    pub extension_stats: HashMap<String, (u64, u64)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirSummary {
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileSummary {
+    pub path: String,
+    pub size_bytes: u64,
+    pub extension: Option<String>,
+    pub modified_epoch_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtensionSummary {
+    pub extension: String,
+    pub file_count: u64,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompactScanSummary {
+    pub root: String,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub skipped_errors: u64,
+    pub top_dirs: Vec<DirSummary>,
+    pub top_files: Vec<FileSummary>,
+    pub by_extension: Vec<ExtensionSummary>,
+    pub known_caches: Vec<DirSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RiskLevel {
+    Low,
+    Moderate,
+    High,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CleanupAction {
+    TrashFile { path: PathBuf },
+    ClearCacheDir { path: PathBuf },
+    DeleteFilePermanent { path: PathBuf },
+}
+
+
+
+==================== FILE: src/ollama.rs (94 o) ====================
+// Jalon 3 : Client Ollama (`GET /api/tags`, `POST /api/chat`, filtrage `<think>...</think>`)
+
+
+
+==================== FILE: src/safety.rs (4071 o) ====================
+use crate::models::CleanupAction;
+use std::collections::HashSet;
+use std::path::Path;
+
+const BLOCKED_WINDOWS_PREFIXES: &[&str] = &[
+    "c:\\windows\\system32",
+    "c:\\windows\\syswow64",
+    "c:\\windows\\winsxs",
+    "c:\\program files",
+    "c:\\program files (x86)",
+    "c:\\efi",
+    "c:\\boot",
+    "c:\\recovery",
+    "c:\\system volume information",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SafetyError {
+    ParentTraversal,
+    BlockedSystemPath(String),
+    BlockedUserProfileRoot(String),
+    NotInScanResults(String),
+}
+
+pub fn normalize_windows_style(path: &str) -> String {
+    let mut s = path.trim().replace('/', "\\").to_ascii_lowercase();
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    s
+}
+
+fn has_parent_traversal(path: &str) -> bool {
+    path.replace('/', "\\")
+        .split('\\')
+        .any(|segment| segment == "..")
+}
+
+fn is_blocked_prefix(norm: &str, prefix: &str) -> bool {
+    norm == prefix || norm.starts_with(&format!("{prefix}\\"))
+}
+
+fn is_user_profile_root(norm: &str) -> bool {
+    let parts: Vec<&str> = norm.split('\\').filter(|s| !s.is_empty()).collect();
+    parts.len() == 3 && parts[0].ends_with(':') && parts[1] == "users"
+}
+
+pub fn validate_path_str(path_str: &str, allowed_scan_paths: Option<&HashSet<String>>) -> Result<(), SafetyError> {
+    if has_parent_traversal(path_str) {
+        return Err(SafetyError::ParentTraversal);
+    }
+
+    let norm = normalize_windows_style(path_str);
+
+    for prefix in BLOCKED_WINDOWS_PREFIXES {
+        if is_blocked_prefix(&norm, prefix) {
+            return Err(SafetyError::BlockedSystemPath(path_str.to_string()));
+        }
+    }
+
+    if is_user_profile_root(&norm) {
+        return Err(SafetyError::BlockedUserProfileRoot(path_str.to_string()));
+    }
+
+    if let Some(allowed) = allowed_scan_paths {
+        if !allowed.contains(&norm) {
+            return Err(SafetyError::NotInScanResults(path_str.to_string()));
+        }
+    }
+
+    Ok(())
+}
+
+pub fn validate_action(
+    action: &CleanupAction,
+    allowed_scan_paths: Option<&HashSet<String>>,
+) -> Result<(), SafetyError> {
+    let target: &Path = match action {
+        CleanupAction::TrashFile { path }
+        | CleanupAction::ClearCacheDir { path }
+        | CleanupAction::DeleteFilePermanent { path } => path,
+    };
+    validate_path_str(&target.to_string_lossy(), allowed_scan_paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn blocks_critical_windows_paths() {
+        assert!(matches!(
+            validate_path_str("C:\\Windows\\System32\\drivers\\etc\\hosts", None),
+            Err(SafetyError::BlockedSystemPath(_))
+        ));
+        assert!(matches!(
+            validate_path_str("c:/program files/App/file.dll", None),
+            Err(SafetyError::BlockedSystemPath(_))
+        ));
+        assert!(matches!(
+            validate_path_str("C:\\Windows\\WinSxS", None),
+            Err(SafetyError::BlockedSystemPath(_))
+        ));
+    }
+
+    #[test]
+    fn blocks_user_root_and_traversal() {
+        assert!(matches!(
+            validate_path_str("C:\\Users\\david\\", None),
+            Err(SafetyError::BlockedUserProfileRoot(_))
+        ));
+        assert!(matches!(
+            validate_path_str("C:\\Temp\\..\\Windows\\System32", None),
+            Err(SafetyError::ParentTraversal)
+        ));
+    }
+
+    #[test]
+    fn requires_path_to_exist_in_scan() {
+        let mut allowed = HashSet::new();
+        allowed.insert(normalize_windows_style("C:\\Users\\david\\AppData\\Local\\Temp\\old.tmp"));
+
+        let ok_action = CleanupAction::TrashFile {
+            path: PathBuf::from("C:\\Users\\david\\AppData\\Local\\Temp\\old.tmp"),
+        };
+        assert!(validate_action(&ok_action, Some(&allowed)).is_ok());
+
+        let bad_action = CleanupAction::TrashFile {
+            path: PathBuf::from("C:\\Users\\david\\Documents\\secret.pdf"),
+        };
+        assert!(matches!(
+            validate_action(&bad_action, Some(&allowed)),
+            Err(SafetyError::NotInScanResults(_))
+        ));
+    }
+}
+
+
+
+==================== FILE: src/scanner.rs (8143 o) ====================
+use crate::models::{FileEntry, ScanResult};
+use jwalk::WalkDir;
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::{BinaryHeap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::UNIX_EPOCH;
+
+const TOP_FILES_LIMIT: usize = 100;
+
+#[derive(Debug, Default)]
+pub struct ScanProgress {
+    pub files_scanned: AtomicU64,
+    pub bytes_scanned: AtomicU64,
+    pub errors: AtomicU64,
+}
+
+struct HeapFile(FileEntry);
+
+impl PartialEq for HeapFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.size_bytes == other.0.size_bytes
+    }
+}
+
+impl Eq for HeapFile {}
+
+impl PartialOrd for HeapFile {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+// Min-heap inversé : le plus petit fichier du Top N est au sommet pour être évincé vite.
+impl Ord for HeapFile {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        other.0.size_bytes.cmp(&self.0.size_bytes)
+    }
+}
+
+#[cfg(windows)]
+fn real_size_on_disk(path: &Path, logical_size: u64) -> u64 {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCompressedFileSizeW(lp_file_name: *const u16, lp_file_size_high: *mut u32) -> u32;
+    }
+
+    const INVALID_FILE_SIZE: u32 = 0xFFFF_FFFF;
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+
+    let mut high: u32 = 0;
+    let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+    if low == INVALID_FILE_SIZE
+        && std::io::Error::last_os_error().raw_os_error().unwrap_or(0) != 0
+    {
+        return logical_size;
+    }
+    ((high as u64) << 32) | (low as u64)
+}
+
+#[cfg(not(windows))]
+fn real_size_on_disk(_path: &Path, logical_size: u64) -> u64 {
+    logical_size
+}
+
+fn rollup_dir_sizes(root: &Path, direct_sizes: HashMap<PathBuf, u64>) -> HashMap<PathBuf, u64> {
+    let mut all_sizes: HashMap<PathBuf, u64> = HashMap::with_capacity(direct_sizes.len());
+
+    // Remonte une seule fois par dossier unique (au lieu d'une fois par fichier).
+    for (dir, size) in direct_sizes {
+        if size == 0 {
+            continue;
+        }
+        let mut cursor = Some(dir.as_path());
+        while let Some(current) = cursor {
+            if let Some(entry) = all_sizes.get_mut(current) {
+                *entry += size;
+            } else {
+                all_sizes.insert(current.to_path_buf(), size);
+            }
+            if current == root {
+                break;
+            }
+            cursor = current.parent();
+        }
+    }
+
+    all_sizes
+}
+
+pub fn scan_directory(
+    root: &Path,
+    cancel: &AtomicBool,
+    progress: Option<&ScanProgress>,
+) -> ScanResult {
+    let mut result = ScanResult {
+        root: root.to_path_buf(),
+        ..Default::default()
+    };
+
+    if !root.exists() {
+        result.skipped_errors = 1;
+        return result;
+    }
+
+    let mut direct_dir_sizes: HashMap<PathBuf, u64> = HashMap::new();
+    let mut extension_stats: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut top_files: BinaryHeap<HeapFile> = BinaryHeap::with_capacity(TOP_FILES_LIMIT + 1);
+
+    for entry_res in WalkDir::new(root)
+        .follow_links(false)
+        .skip_hidden(false)
+        .sort(false)
+    {
+        if cancel.load(Ordering::Relaxed) {
+            result.cancelled = true;
+            break;
+        }
+
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(_) => {
+                result.skipped_errors += 1;
+                if let Some(p) = progress {
+                    p.errors.fetch_add(1, Ordering::Relaxed);
+                }
+                continue;
+            }
+        };
+
+        if !entry.file_type().is_file() {
+            continue;
+        }
+
+        let metadata = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => {
+                result.skipped_errors += 1;
+                if let Some(p) = progress {
+                    p.errors.fetch_add(1, Ordering::Relaxed);
+                }
+                continue;
+            }
+        };
+
+        let path = entry.path();
+        let size = real_size_on_disk(&path, metadata.len());
+
+        result.total_files += 1;
+        result.total_bytes += size;
+
+        if let Some(p) = progress {
+            p.files_scanned.fetch_add(1, Ordering::Relaxed);
+            p.bytes_scanned.fetch_add(size, Ordering::Relaxed);
+        }
+
+        // 1 seul accès HashMap par fichier (sans allocation si le dossier parent existe déjà).
+        if let Some(parent) = path.parent() {
+            if let Some(total) = direct_dir_sizes.get_mut(parent) {
+                *total += size;
+            } else {
+                direct_dir_sizes.insert(parent.to_path_buf(), size);
+            }
+        }
+
+        let ext_opt = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase());
+        let ext_key = ext_opt
+            .as_deref()
+            .unwrap_or("<sans_extension>");
+        if let Some(entry) = extension_stats.get_mut(ext_key) {
+            entry.0 += 1;
+            entry.1 += size;
+        } else {
+            extension_stats.insert(ext_key.to_string(), (1, size));
+        }
+
+        // Ne garde que le Top N des plus gros fichiers en mémoire.
+        let keep = top_files.len() < TOP_FILES_LIMIT
+            || top_files
+                .peek()
+                .map(|min| size > min.0.size_bytes)
+                .unwrap_or(false);
+
+        if keep {
+            let modified_epoch_secs = metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+
+            top_files.push(HeapFile(FileEntry {
+                path,
+                size_bytes: size,
+                modified_epoch_secs,
+                extension: ext_opt,
+            }));
+
+            if top_files.len() > TOP_FILES_LIMIT {
+                top_files.pop();
+            }
+        }
+    }
+
+    let mut files: Vec<FileEntry> = top_files.into_iter().map(|h| h.0).collect();
+    files.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+
+    result.dir_sizes = rollup_dir_sizes(root, direct_dir_sizes);
+    result.extension_stats = extension_stats;
+    result.files = files;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::SystemTime;
+
+    fn make_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ai_disk_cleaner_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scans_files_and_aggregates_dir_sizes() {
+        let root = make_temp_dir("scan");
+        let sub = root.join("sub");
+        let deep = sub.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(root.join("a.txt"), vec![1u8; 100]).unwrap();
+        fs::write(deep.join("b.bin"), vec![2u8; 250]).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let progress = ScanProgress::default();
+        let res = scan_directory(&root, &cancel, Some(&progress));
+
+        assert!(!res.cancelled);
+        assert_eq!(res.total_files, 2);
+        assert_eq!(res.total_bytes, 350);
+        assert_eq!(progress.files_scanned.load(Ordering::Relaxed), 2);
+        assert_eq!(res.dir_sizes.get(&deep).copied(), Some(250));
+        assert_eq!(res.dir_sizes.get(&sub).copied(), Some(250));
+        assert_eq!(res.dir_sizes.get(&root).copied(), Some(350));
+        assert_eq!(res.extension_stats.get("bin").copied(), Some((1, 250)));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn respects_cancel_flag() {
+        let root = make_temp_dir("cancel");
+        fs::write(root.join("a.txt"), vec![1u8; 10]).unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let res = scan_directory(&root, &cancel, None);
+
+        assert!(res.cancelled);
+        assert_eq!(res.total_files, 0);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+
+
+==================== FILE: src/ui.rs (11685 o) ====================
+use crate::aggregator::{build_compact_summary, is_known_cache_path};
+use crate::drives::{format_bytes, list_available_roots};
+use crate::models::{CompactScanSummary, ScanResult};
+use crate::scanner::{scan_directory, ScanProgress};
+use eframe::egui;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveTab {
+    Folders,
+    Extensions,
+    LargeFiles,
+    AiAudit,
+}
+
+fn format_duration(d: Duration) -> String {
+    let secs = d.as_secs_f64();
+    if secs < 60.0 {
+        format!("{secs:.2} s")
+    } else {
+        let total = d.as_secs();
+        let mins = total / 60;
+        let rem = total % 60;
+        format!("{mins}m {rem:02}s")
+    }
+}
+
+pub struct DiskCleanerApp {
+    available_roots: Vec<PathBuf>,
+    selected_path: String,
+    scan_result: Option<ScanResult>,
+    summary: Option<CompactScanSummary>,
+    active_tab: ActiveTab,
+    scanning: bool,
+    cancel_flag: Arc<AtomicBool>,
+    progress: Arc<ScanProgress>,
+    rx: Option<Receiver<ScanResult>>,
+    status_message: String,
+    scan_start: Option<Instant>,
+    scan_duration: Option<Duration>,
+}
+
+impl Default for DiskCleanerApp {
+    fn default() -> Self {
+        let available_roots = list_available_roots();
+        let selected_path = available_roots
+            .first()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        Self {
+            available_roots,
+            selected_path,
+            scan_result: None,
+            summary: None,
+            active_tab: ActiveTab::Folders,
+            scanning: false,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(ScanProgress::default()),
+            rx: None,
+            status_message: "Prêt. Choisis un disque ou un dossier puis lance le scan.".to_string(),
+            scan_start: None,
+            scan_duration: None,
+        }
+    }
+}
+
+impl DiskCleanerApp {
+    fn start_scan(&mut self) {
+        let root = PathBuf::from(self.selected_path.trim());
+        if self.selected_path.trim().is_empty() || !root.exists() {
+            self.status_message = format!("Chemin introuvable : {}", self.selected_path);
+            return;
+        }
+
+        self.cancel_flag = Arc::new(AtomicBool::new(false));
+        self.progress = Arc::new(ScanProgress::default());
+        let cancel = Arc::clone(&self.cancel_flag);
+        let progress = Arc::clone(&self.progress);
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.scanning = true;
+        self.scan_result = None;
+        self.summary = None;
+        self.scan_start = Some(Instant::now());
+        self.scan_duration = None;
+        self.status_message = format!("Scan en cours : {}", root.display());
+
+        thread::spawn(move || {
+            let res = scan_directory(&root, &cancel, Some(&progress));
+            let _ = tx.send(res);
+        });
+    }
+
+    fn cancel_scan(&mut self) {
+        if self.scanning {
+            self.cancel_flag.store(true, Ordering::Relaxed);
+            self.status_message = "Annulation du scan en cours...".to_string();
+        }
+    }
+
+    fn poll_scan(&mut self) {
+        if let Some(rx) = &self.rx {
+            if let Ok(res) = rx.try_recv() {
+                self.scan_duration = self.scan_start.take().map(|t| t.elapsed());
+                self.status_message = if res.cancelled {
+                    format!(
+                        "Scan annulé ({} fichiers, {}).",
+                        res.total_files,
+                        format_bytes(res.total_bytes)
+                    )
+                } else {
+                    format!(
+                        "Scan terminé : {} fichiers, {} ({} erreurs ignorées).",
+                        res.total_files,
+                        format_bytes(res.total_bytes),
+                        res.skipped_errors
+                    )
+                };
+                self.summary = Some(build_compact_summary(&res, 30, 30, 15));
+                self.scan_result = Some(res);
+                self.scanning = false;
+                self.rx = None;
+            }
+        }
+    }
+
+    fn draw_folders_tab(&self, ui: &mut egui::Ui, summary: &CompactScanSummary) {
+        if summary.top_dirs.is_empty() {
+            ui.label("Aucun dossier trouvé.");
+            return;
+        }
+
+        let max_size = summary
+            .top_dirs
+            .first()
+            .map(|d| d.size_bytes.max(1))
+            .unwrap_or(1);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for dir in &summary.top_dirs {
+                let ratio = (dir.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
+                let is_cache = is_known_cache_path(&dir.path);
+
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        if is_cache {
+                            ui.colored_label(egui::Color32::from_rgb(245, 166, 35), "[CACHE]");
+                        }
+                        ui.label(&dir.path);
+                    });
+                    ui.add(
+                        egui::ProgressBar::new(ratio)
+                            .text(format_bytes(dir.size_bytes))
+                            .show_percentage(),
+                    );
+                });
+            }
+        });
+    }
+
+    fn draw_extensions_tab(&self, ui: &mut egui::Ui, summary: &CompactScanSummary) {
+        if summary.by_extension.is_empty() {
+            ui.label("Aucune extension trouvée.");
+            return;
+        }
+
+        let total = summary.total_bytes.max(1);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for ext in &summary.by_extension {
+                let ratio = (ext.size_bytes as f32 / total as f32).clamp(0.0, 1.0);
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(&ext.extension);
+                        ui.label(format!(
+                            "({} fichiers) — {}",
+                            ext.file_count,
+                            format_bytes(ext.size_bytes)
+                        ));
+                    });
+                    ui.add(egui::ProgressBar::new(ratio).show_percentage());
+                });
+            }
+        });
+    }
+
+    fn draw_large_files_tab(&self, ui: &mut egui::Ui, summary: &CompactScanSummary) {
+        if summary.top_files.is_empty() {
+            ui.label("Aucun fichier trouvé.");
+            return;
+        }
+
+        let max_size = summary
+            .top_files
+            .first()
+            .map(|f| f.size_bytes.max(1))
+            .unwrap_or(1);
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for file in &summary.top_files {
+                let ratio = (file.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
+                let ext = file.extension.as_deref().unwrap_or("-");
+
+                ui.group(|ui| {
+                    ui.label(&file.path);
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Ext: {ext}"));
+                        ui.separator();
+                        ui.label(format_bytes(file.size_bytes));
+                    });
+                    ui.add(egui::ProgressBar::new(ratio));
+                });
+            }
+        });
+    }
+
+    fn draw_ai_audit_tab(&self, ui: &mut egui::Ui) {
+        ui.heading("Audit IA local (Ollama — qwen3:14b)");
+        ui.add_space(6.0);
+        ui.label("La connexion à Ollama (GET /api/tags, POST /api/chat) et le nettoyage sécurisé (Simulation / Corbeille) seront branchés au Jalon 3.");
+        ui.add_space(10.0);
+        ui.add_enabled(false, egui::Button::new("Audit des optimisations (Jalon 3)"));
+    }
+}
+
+impl eframe::App for DiskCleanerApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_scan();
+
+        if self.scanning {
+            ui.ctx().request_repaint();
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Racine :");
+                egui::ComboBox::from_id_salt("roots_combo")
+                    .selected_text(&self.selected_path)
+                    .width(120.0)
+                    .show_ui(ui, |ui| {
+                        for root in &self.available_roots {
+                            let text = root.to_string_lossy().into_owned();
+                            ui.selectable_value(&mut self.selected_path, text.clone(), text);
+                        }
+                    });
+
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.selected_path)
+                        .hint_text("Chemin à scanner...")
+                        .desired_width(320.0),
+                );
+
+                if ui
+                    .add_enabled(!self.scanning, egui::Button::new("Scanner"))
+                    .clicked()
+                {
+                    self.start_scan();
+                }
+
+                if ui
+                    .add_enabled(self.scanning, egui::Button::new("Annuler"))
+                    .clicked()
+                {
+                    self.cancel_scan();
+                }
+            });
+
+            ui.add_space(4.0);
+            if self.scanning {
+                let files = self.progress.files_scanned.load(Ordering::Relaxed);
+                let bytes = self.progress.bytes_scanned.load(Ordering::Relaxed);
+                let errs = self.progress.errors.load(Ordering::Relaxed);
+                let elapsed = self
+                    .scan_start
+                    .map(|t| format_duration(t.elapsed()))
+                    .unwrap_or_default();
+
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!(
+                        "{files} fichiers | {} | {errs} erreurs ignorées",
+                        format_bytes(bytes)
+                    ));
+                    ui.separator();
+                    ui.label(format!("⏱ {elapsed}"));
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(&self.status_message);
+                    if let Some(d) = self.scan_duration {
+                        ui.separator();
+                        ui.label(format!("⏱ {}", format_duration(d)));
+                    }
+                });
+            }
+
+            ui.separator();
+
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.active_tab, ActiveTab::Folders, "Dossiers");
+                ui.selectable_value(&mut self.active_tab, ActiveTab::Extensions, "Extensions");
+                ui.selectable_value(&mut self.active_tab, ActiveTab::LargeFiles, "Gros fichiers");
+                ui.selectable_value(&mut self.active_tab, ActiveTab::AiAudit, "Audit IA");
+            });
+            ui.separator();
+
+            match self.active_tab {
+                ActiveTab::AiAudit => self.draw_ai_audit_tab(ui),
+                _ => match &self.summary {
+                    Some(summary) => match self.active_tab {
+                        ActiveTab::Folders => self.draw_folders_tab(ui, summary),
+                        ActiveTab::Extensions => self.draw_extensions_tab(ui, summary),
+                        ActiveTab::LargeFiles => self.draw_large_files_tab(ui, summary),
+                        ActiveTab::AiAudit => unreachable!(),
+                    },
+                    None => {
+                        ui.label("Aucun résultat pour l'instant. Lance un scan.");
+                    }
+                },
+            }
+        });
+    }
+}
+

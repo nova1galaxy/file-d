@@ -1,2 +1,4 @@
 /target
 dist/
+./condense_repo.sh
+./repo_dump.txt
