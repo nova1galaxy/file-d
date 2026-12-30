@@ -280,6 +280,7 @@ pub struct DiskCleanerApp {
     show_delete_modal: bool,
     right_panel_width: f32,
     delete_confirm_mode: Option<DeleteConfirmMode>,
+    last_delete_status: Option<String>,
 }
 
 impl Default for DiskCleanerApp {
@@ -328,6 +329,7 @@ impl Default for DiskCleanerApp {
             show_delete_modal: false,
             right_panel_width: 360.0,
             delete_confirm_mode: None,
+            last_delete_status: None,
         }
     }
 }
@@ -981,6 +983,10 @@ impl DiskCleanerApp {
                 render_items_list(ui, audit);
             }
 
+            if let Some(status) = &self.last_delete_status {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(status).small().strong());
+            }
             if open_delete_modal {
                 self.show_delete_modal = true;
                 self.delete_confirm_mode = None;
@@ -1065,12 +1071,19 @@ impl DiskCleanerApp {
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let confirm_btn = egui::Button::new(
-                                        egui::RichText::new("Confirmer (simulation)")
+                                        egui::RichText::new("Confirmer la suppression")
                                             .color(egui::Color32::WHITE),
                                     )
                                     .fill(egui::Color32::from_rgb(200, 45, 45));
                                     if ui.add(confirm_btn).clicked() {
-                                        // Suppression effective pas encore branchée
+                                        let paths: Vec<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
+                                        let report = crate::executor::execute_deletion(&paths, crate::executor::DeleteMode::Permanent);
+                                        audit.items.retain(|i| !report.deleted_paths.contains(&i.path));
+                                        self.last_delete_status = Some(format!(
+                                            "Suppression définitive : {} supprimé(s), {} erreur(s).",
+                                            report.deleted_paths.len(),
+                                            report.errors.len()
+                                        ));
                                         close_modal = true;
                                     }
                                 });
@@ -1093,8 +1106,15 @@ Par défaut, Windows conserve les fichiers dans la corbeille jusqu'à ce qu'elle
                                     close_modal = true;
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.button("Confirmer (simulation)").clicked() {
-                                        // Suppression effective pas encore branchée
+                                    if ui.button("Confirmer le déplacement").clicked() {
+                                        let paths: Vec<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
+                                        let report = crate::executor::execute_deletion(&paths, crate::executor::DeleteMode::Trash);
+                                        audit.items.retain(|i| !report.deleted_paths.contains(&i.path));
+                                        self.last_delete_status = Some(format!(
+                                            "Corbeille : {} déplacé(s), {} erreur(s).",
+                                            report.deleted_paths.len(),
+                                            report.errors.len()
+                                        ));
                                         close_modal = true;
                                     }
                                 });

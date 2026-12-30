@@ -33,7 +33,12 @@ RequestExecutionLevel user
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE_NAME}"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION "LaunchFileD"
+
+Function LaunchFileD
+  ExecShell "runas" "$INSTDIR\${EXE_NAME}"
+FunctionEnd
 !define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP_NAME}"
 !insertmacro MUI_PAGE_FINISH
 
