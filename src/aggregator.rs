@@ -37,7 +37,7 @@ pub fn build_compact_summary(
             size_bytes: size,
         })
         .collect();
-    dirs.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    dirs.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
 
     let known_caches: Vec<DirSummary> = dirs
         .iter()
@@ -58,21 +58,26 @@ pub fn build_compact_summary(
             modified_epoch_secs: f.modified_epoch_secs,
         })
         .collect();
-    files.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    files.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     let top_files: Vec<FileSummary> = files.into_iter().take(top_n_files).collect();
 
-    let mut ext_map: HashMap<String, (u64, u64)> = HashMap::new();
-    for f in &scan.files {
-        let key = f
-            .extension
-            .clone()
-            .unwrap_or_else(|| "<sans_extension>".to_string());
-        let entry = ext_map.entry(key).or_insert((0, 0));
-        entry.0 += 1;
-        entry.1 += f.size_bytes;
-    }
+    let ext_source: HashMap<String, (u64, u64)> = if !scan.extension_stats.is_empty() {
+        scan.extension_stats.clone()
+    } else {
+        let mut ext_map: HashMap<String, (u64, u64)> = HashMap::new();
+        for f in &scan.files {
+            let key = f
+                .extension
+                .clone()
+                .unwrap_or_else(|| "<sans_extension>".to_string());
+            let entry = ext_map.entry(key).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += f.size_bytes;
+        }
+        ext_map
+    };
 
-    let mut by_extension: Vec<ExtensionSummary> = ext_map
+    let mut by_extension: Vec<ExtensionSummary> = ext_source
         .into_iter()
         .map(|(extension, (file_count, size_bytes))| ExtensionSummary {
             extension,
@@ -80,7 +85,7 @@ pub fn build_compact_summary(
             size_bytes,
         })
         .collect();
-    by_extension.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    by_extension.sort_unstable_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     by_extension.truncate(top_n_ext);
 
     CompactScanSummary {
@@ -128,6 +133,7 @@ mod tests {
                 },
             ],
             dir_sizes,
+            extension_stats: HashMap::new(),
         };
 
         let summary = build_compact_summary(&scan, 10, 10, 10);

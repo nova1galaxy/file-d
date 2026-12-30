@@ -19,6 +19,8 @@ pub struct ScanResult {
     pub cancelled: bool,
     pub files: Vec<FileEntry>,
     pub dir_sizes: HashMap<PathBuf, u64>,
+    #[serde(default)]
+    pub extension_stats: HashMap<String, (u64, u64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
