@@ -425,10 +425,12 @@ impl DiskCleanerApp {
         let list_w = ui.available_width();
                 let list_h = ui.available_height();
                 egui::ScrollArea::both()
+                    .id_salt("audit_items_scroll")
                     .max_width(list_w)
                     .max_height(list_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                    ui.set_min_width(list_w);
             for dir in &summary.top_dirs {
                 let ratio = (dir.size_bytes as f32 / max_size as f32).clamp(0.0, 1.0);
                 let is_cache = is_known_cache_path(&dir.path);
@@ -829,6 +831,10 @@ impl DiskCleanerApp {
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (cat, indices) in groups {
+                        let all_selected = !indices.is_empty()
+                            && indices.iter().all(|&i| audit.items[i].selected);
+                        let mut cat_checked = all_selected;
+
                         let cat_total: f64 = indices.iter().map(|&i| audit.items[i].size_gb).sum();
                         let cat_selected: f64 = indices
                             .iter()
@@ -844,10 +850,35 @@ impl DiskCleanerApp {
                             cat_selected
                         );
 
-                        egui::CollapsingHeader::new(egui::RichText::new(header).strong())
-                            .id_salt(format!("audit_cat_{cat}"))
-                            .default_open(true)
-                            .show(ui, |ui| {
+                        let state_id = ui.make_persistent_id(format!("audit_cat_{cat}"));
+                        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            state_id,
+                            true,
+                        );
+
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut cat_checked, "").changed() {
+                                let target_state = !all_selected;
+                                for &idx in &indices {
+                                    audit.items[idx].selected = target_state;
+                                }
+                            }
+                            let toggle_btn = state.show_toggle_button(
+                                ui,
+                                egui::collapsing_header::paint_default_icon,
+                            );
+                            let label_resp = ui.add(
+                                egui::Label::new(egui::RichText::new(header).strong())
+                                    .sense(egui::Sense::click()),
+                            );
+                            if label_resp.clicked() && !toggle_btn.clicked() {
+                                state.toggle(ui);
+                            }
+                        });
+
+                        state.show_body_unindented(ui, |ui| {
+                            ui.indent(state_id, |ui| {
                                 for idx in indices {
                                     let item = &mut audit.items[idx];
                                     ui.group(|ui| {
@@ -872,6 +903,7 @@ impl DiskCleanerApp {
                                     ui.add_space(4.0);
                                 }
                             });
+                        });
                         ui.add_space(6.0);
                     }
                 });
@@ -911,6 +943,8 @@ impl DiskCleanerApp {
                         .layout(egui::Layout::top_down(egui::Align::Min)),
                 );
                 left_ui.set_clip_rect(left_rect);
+                left_ui.set_min_width(left_w);
+                left_ui.set_max_width(left_w);
                 render_items_list(&mut left_ui, audit);
 
                 // Barre de séparation déplaçable horizontalement
